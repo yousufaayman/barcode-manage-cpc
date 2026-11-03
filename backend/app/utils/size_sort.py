@@ -15,9 +15,11 @@ def _load_size_order() -> Tuple[dict, int, int]:
     with json_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
 
-    precedence_map = {
-        size.upper(): index for index, size in enumerate(data.get("precedence", []))
-    }
+    # Each precedence entry is a size or a list of equivalent spellings sharing one rank.
+    precedence_map = {}
+    for index, entry in enumerate(data.get("precedence", [])):
+        for size in entry if isinstance(entry, list) else [entry]:
+            precedence_map[size.upper()] = index
     numeric_start = int(data.get("numeric_start", 0))
     numeric_end = int(data.get("numeric_end", 0))
     return precedence_map, numeric_start, numeric_end

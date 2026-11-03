@@ -1,25 +1,24 @@
 {
   "precedence": [
-    "5XS",
-    "4XS",
-    "3XS",
-    "2XS",
+    ["5XS", "XXXXXS"],
+    ["4XS", "XXXXS"],
+    ["3XS", "XXXS"],
+    ["2XS", "XXS"],
     "XS",
     "S",
     "M",
     "L",
     "XL",
-    "2XL",
-    "3XL",
-    "4XL",
-    "5XL",
-    "6XL",
-    "7XL",
-    "8XL",
-    "9XL",
-    "10XL"
+    ["2XL", "XXL", "2X"],
+    ["3XL", "XXXL", "3X"],
+    ["4XL", "XXXXL", "4X"],
+    ["5XL", "XXXXXL", "5X"],
+    ["6XL", "XXXXXXL", "6X"],
+    ["7XL", "XXXXXXXL", "7X"],
+    ["8XL", "XXXXXXXXL", "8X"],
+    ["9XL", "XXXXXXXXXL", "9X"],
+    ["10XL", "XXXXXXXXXXL", "10X"]
   ],
   "numeric_start": 1,
   "numeric_end": 100
 }
-

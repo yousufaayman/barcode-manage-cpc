@@ -1,25 +1,40 @@
 import sizeOrder from "../../../shared/size_order.json";
 
 type SizeOrderJson = {
-  precedence: string[];
+  /** Each entry is a size or a list of equivalent spellings sharing one rank (first = canonical). */
+  precedence: (string | string[])[];
   numeric_start: number;
   numeric_end: number;
 };
 
-const { precedence, numeric_start, numeric_end } = sizeOrder as SizeOrderJson;
+const { precedence: rawPrecedence, numeric_start, numeric_end } = sizeOrder as SizeOrderJson;
+
+const precedence: string[][] = rawPrecedence.map((entry) => (Array.isArray(entry) ? entry : [entry]));
 
 const precedenceMap = new Map<string, number>(
-  precedence.map((size, index) => [size.toUpperCase(), index])
+  precedence.flatMap((variants, index) => variants.map((size) => [size.toUpperCase(), index] as [string, number]))
 );
 
-/** Full sort order: named sizes from JSON, then integer string sizes numeric_start…numeric_end. */
-const unifiedSizeOrder: string[] = (() => {
-  const nums: string[] = [];
-  for (let n = numeric_start; n <= numeric_end; n++) {
-    nums.push(String(n));
-  }
-  return [...precedence, ...nums];
-})();
+type SizeStyle = "digit" | "repeat" | "short" | "plain";
+
+/** Spelling style of a letter size: 2XL / XXL / 2X / plain (S, M, XL…). */
+const getSizeStyle = (size: string): SizeStyle => {
+  const upper = size.trim().toUpperCase();
+  if (/^\d+X[SL]$/.test(upper)) return "digit";
+  if (/^X{2,}[SL]$/.test(upper)) return "repeat";
+  if (/^\d+X$/.test(upper)) return "short";
+  return "plain";
+};
+
+/** Pick the spelling of a rank matching the requested style, else the canonical one. */
+const pickVariant = (variants: string[], style: SizeStyle): string =>
+  variants.find((v) => getSizeStyle(v) === style) ?? variants[0];
+
+/** Size at a unified index: named ranks first, then integer sizes numeric_start…numeric_end. */
+const sizeAtUnifiedIndex = (index: number, style: SizeStyle): string =>
+  index < precedence.length
+    ? pickVariant(precedence[index], style)
+    : String(numeric_start + (index - precedence.length));
 
 const findUnifiedIndex = (raw: string): number | null => {
   const s = raw.trim();
@@ -65,13 +80,20 @@ export const expandSizeRange = (
   if (hi - lo > maxSpan) {
     return { ok: false, reason: "too_large", maxSpan };
   }
-  return { ok: true, sizes: unifiedSizeOrder.slice(lo, hi + 1) };
+  // Follow the spelling style of the endpoints (e.g. XS→XXXL, L→4X, M→3XL).
+  const toStyle = getSizeStyle(toRaw);
+  const style = toStyle !== "plain" ? toStyle : getSizeStyle(fromRaw);
+  const sizes: string[] = [];
+  for (let k = lo; k <= hi; k++) {
+    sizes.push(sizeAtUnifiedIndex(k, style));
+  }
+  return { ok: true, sizes };
 };
 
 export const getSizeOrderBounds = () => ({
   numeric_start,
   numeric_end,
-  letterExamples: precedence.slice(0, 5).join(", ")
+  letterExamples: precedence.slice(0, 5).map((variants) => variants[0]).join(", ")
 });
 
 export const getSizeSortKey = (value?: string | null): [number, number, string] => {
