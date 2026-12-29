@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -42,6 +43,7 @@ interface GeneratedBatch {
   size_id?: number;
   serial_number?: number;
   layers?: number;
+  marker_piece?: number | null;
 }
 
 type GenerationMode = 'auto' | 'manual';
@@ -64,6 +66,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
   const [quantityPerBatch, setQuantityPerBatch] = useState<Record<string, number>>({});
   const [extraPiecesThreshold, setExtraPiecesThreshold] = useState<number>(5);
   const [maxBatchSize, setMaxBatchSize] = useState<number | undefined>(undefined);
+  const [separateByMarkerPiece, setSeparateByMarkerPiece] = useState(false);
   const [jobOrderItems, setJobOrderItems] = useState<{item_id: number; color_id: number; color_name: string; size_id: number; size_value: string; quantity: number}[]>([]);
   const [secondDegreeCounts, setSecondDegreeCounts] = useState<Record<number, number>>({});
   const [isCreatingSecondDegree, setIsCreatingSecondDegree] = useState(false);
@@ -598,7 +601,8 @@ const BulkBarcodeCreatePage: React.FC = () => {
         mode,
         mode === 'manual' ? quantityPerBatch : undefined,
         mode === 'manual' ? extraPiecesThreshold : extraPiecesThreshold,
-        mode === 'auto' ? maxBatchSize : undefined
+        mode === 'auto' ? maxBatchSize : undefined,
+        mode === 'auto' && separateByMarkerPiece
       );
       
       const filteredBatches = selectedSizes.size > 0 
@@ -616,6 +620,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
     }
   };
 
+  const showMarkerPiece = generatedBatches.some(batch => batch.marker_piece != null);
   const cutOptions = cuts.map(cut => `${cut.cut_number} – ${cut.color}`);
 
   return (
@@ -777,6 +782,16 @@ const BulkBarcodeCreatePage: React.FC = () => {
                     {mode === 'auto' && (
                       <div className="border-t pt-4">
                         <h3 className="text-md font-semibold mb-4">{t('batchGeneration.autoModeSettings', 'Auto Mode Settings')}</h3>
+                        <div className="flex items-center gap-3 mb-4">
+                          <Checkbox
+                            id="separateByMarkerPiece"
+                            checked={separateByMarkerPiece}
+                            onCheckedChange={(checked) => setSeparateByMarkerPiece(checked === true)}
+                          />
+                          <Label htmlFor="separateByMarkerPiece" className="cursor-pointer">
+                            {t('batchGeneration.separateByMarkerPiece', 'Separate by marker piece')}
+                          </Label>
+                        </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <div>
                             <Label htmlFor="maxBatchSize" className="mb-2 block">
@@ -924,6 +939,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
                             <TableRow>
                               <TableHead>{t('batchGeneration.batch', 'Batch')}</TableHead>
                               <TableHead>{t('bulkBarcode.size', 'Size')}</TableHead>
+                              {showMarkerPiece && <TableHead>{t('batchGeneration.markerPiece', 'Marker Piece')}</TableHead>}
                               <TableHead>{t('barcode.quantity', 'Quantity')}</TableHead>
                               <TableHead>{t('barcode.barcode', 'Barcode')}</TableHead>
                             </TableRow>
@@ -933,6 +949,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
                               <TableRow key={batch.batch}>
                                 <TableCell className="font-medium">{batch.batch}</TableCell>
                                 <TableCell>{batch.size}</TableCell>
+                                {showMarkerPiece && <TableCell>{batch.marker_piece}</TableCell>}
                                 <TableCell>{batch.quantity}</TableCell>
                                 <TableCell className="font-mono text-sm">{batch.barcode}</TableCell>
                               </TableRow>

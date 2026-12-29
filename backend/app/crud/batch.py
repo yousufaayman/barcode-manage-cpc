@@ -2091,6 +2091,34 @@ def _auto_cut_roll_batches_from_quantities(
     return roll_batches
 
 
+def _auto_cut_split_roll_batches_by_marker_piece(
+    roll_batches: List[Dict[str, Any]],
+    layers_by_roll_number: Dict[int, int],
+    extra_pieces_threshold: Optional[int],
+) -> List[Dict[str, Any]]:
+    """Split each roll/size quantity into one entry per marker piece.
+
+    A size with ratio 2 appears twice on the marker, so a 50-layer roll gives two
+    entries of 50 instead of one of 100. The cut's ratios are not changed.
+
+    Fractional ratios leave a remainder smaller than one full piece (2.5 x 50 layers
+    -> 50, 50, 25). A remainder below the threshold joins the last full piece.
+    """
+    split: List[Dict[str, Any]] = []
+    for info in roll_batches:
+        layers_in_roll = layers_by_roll_number[info["roll_number"]]
+        full_pieces, remainder = divmod(info["quantity"], layers_in_roll)
+        quantities = [layers_in_roll] * full_pieces
+        if remainder:
+            if quantities and remainder < (extra_pieces_threshold or 0):
+                quantities[-1] += remainder
+            else:
+                quantities.append(remainder)
+        for piece_number, quantity in enumerate(quantities, 1):
+            split.append({**info, "quantity": quantity, "marker_piece": piece_number})
+    return split
+
+
 def _alloc_serial_auto_cut(
     serial_counters: Dict[Tuple[int, int, int], int],
     db: Session,
@@ -2292,13 +2320,17 @@ def _auto_cut_merge_sub_threshold_size_roll_once(
 ) -> Tuple[List[Dict[str, Any]], bool]:
     from ..crud.helpers import generate_barcode_string
 
-    batches_by_size_roll: Dict[Tuple[str, int], List[Dict[str, Any]]] = {}
+    # marker_piece is None unless batches are separated by marker piece; including it
+    # keeps two pieces of the same size from being merged back together.
+    batches_by_size_roll: Dict[Tuple[str, int, Optional[int]], List[Dict[str, Any]]] = {}
     for batch in batches:
         size_value = batch.get("size")
         layers_value = batch.get("layers", cut_seq * LAYERS_ROLL_MOD + 1)
         roll_nr = layers_value % LAYERS_ROLL_MOD
         if size_value:
-            batches_by_size_roll.setdefault((size_value, roll_nr), []).append(batch)
+            batches_by_size_roll.setdefault(
+                (size_value, roll_nr, batch.get("marker_piece")), []
+            ).append(batch)
 
     merged_any = False
     final_batches: List[Dict[str, Any]] = []
@@ -2394,6 +2426,7 @@ def generate_batches_from_cut(
     cut_id: int,
     max_batch_size: Optional[int] = None,
     extra_pieces_threshold: Optional[int] = None,
+    separate_by_marker_piece: bool = False,
 ) -> List[Dict[str, Any]]:
     """Generate batches from a cut based on rolls, layers, size ratios, and size transitions.
 
@@ -2405,6 +2438,8 @@ def generate_batches_from_cut(
     2. Calculate total quantities per size across all rolls
     3. Create batches from roll quantities:
        - One batch per roll (do not combine rolls)
+       - If separate_by_marker_piece, one batch per roll per marker piece: ratio
+         S:1 M:2 gives S, M, M instead of S, M
        - If max_batch_size is set and quantity > max_batch_size, split into multiple batches
        - If leftover < threshold, merge into previous batch
     4. Apply size transitions to batches AFTER creation:
@@ -2439,6 +2474,13 @@ def generate_batches_from_cut(
     roll_batches = _auto_cut_roll_batches_from_quantities(
         roll_meta, roll_qty_by_size, cut_seq
     )
+    if separate_by_marker_piece:
+        layers_by_roll_number = {
+            int(r.get("roll_number", 1)): int(r.get("num_of_layers") or 0) for r in rolls
+        }
+        roll_batches = _auto_cut_split_roll_batches_by_marker_piece(
+            roll_batches, layers_by_roll_number, extra_pieces_threshold
+        )
 
     batches: List[Dict[str, Any]] = []
     batch_number = 1
@@ -2452,6 +2494,7 @@ def generate_batches_from_cut(
         size = db.query(models.Size).filter(models.Size.size_id == size_id).first()
         if not size:
             continue
+        first_new = len(batches)
         batch_number = _auto_cut_add_batches_for_roll_quantity(
             db,
             batches,
@@ -2467,6 +2510,9 @@ def generate_batches_from_cut(
             max_batch_size,
             extra_pieces_threshold,
         )
+        if separate_by_marker_piece:
+            for batch in batches[first_new:]:
+                batch["marker_piece"] = batch_info["marker_piece"]
 
     if extra_pieces_threshold:
         batches = _auto_cut_apply_threshold_merging_size_roll_until_stable(
