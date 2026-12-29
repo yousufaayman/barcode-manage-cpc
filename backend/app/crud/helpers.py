@@ -1,5 +1,6 @@
+from sqlalchemy import Integer, cast, func
 from sqlalchemy.orm import Session
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import base36
 import hashlib
 from .. import models
@@ -68,15 +69,21 @@ def get_or_create_color(db: Session, name: str) -> models.Color:
         db.refresh(color)
     return color
 
-def get_next_serial_number(db: Session, job_order_id: int, size_id: int, color_id: int) -> int:
-    """Get the next serial number for a specific job order + size + color combination"""
-    # Count existing batches for this job order + size + color combination
-    existing_count = db.query(models.Batch).filter(
+def get_next_serial_number(
+    db: Session, job_order_id: int, size_id: int, color_id: int, layers: Optional[int] = None
+) -> int:
+    """Next serial (from 1) for a job order + size + color, optionally within one layers value.
+
+    Uses the highest existing serial, not a count: after a batch is deleted, a count
+    would return a serial that is still in use and produce a duplicate barcode.
+    """
+    query = db.query(func.max(cast(models.Batch.serial, Integer))).filter(
         models.Batch.job_order_id == job_order_id,
         models.Batch.size_id == size_id,
-        models.Batch.color_id == color_id
-    ).count()
-    
-    # Return the next serial number (starting from 1)
-    return existing_count + 1
+        models.Batch.color_id == color_id,
+        models.Batch.serial.op("~")("^[0-9]+$"),
+    )
+    if layers is not None:
+        query = query.filter(models.Batch.layers == layers)
+    return (query.scalar() or 0) + 1
 

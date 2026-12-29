@@ -2132,19 +2132,13 @@ def _alloc_serial_auto_cut(
     layers_value: int,
     color_id: int,
 ) -> int:
+    from ..crud.helpers import get_next_serial_number
+
     key = (size_id, layers_value, color_id)
     if key not in serial_counters:
-        existing_count = (
-            db.query(models.Batch)
-            .filter(
-                models.Batch.job_order_id == job_order_id,
-                models.Batch.size_id == size_id,
-                models.Batch.color_id == color_id,
-                models.Batch.layers == layers_value,
-            )
-            .count()
+        serial_counters[key] = get_next_serial_number(
+            db, job_order_id, size_id, color_id, layers=layers_value
         )
-        serial_counters[key] = existing_count + 1
     else:
         serial_counters[key] += 1
     return serial_counters[key]
