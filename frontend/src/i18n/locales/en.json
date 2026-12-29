@@ -804,6 +804,7 @@
     "separateByMarkerPiece": "Separate by marker piece",
     "markerPiece": "Marker Piece",
     "alreadyBatched": "Already batched",
+    "fromSize": "from",
     "cutFullyBatched": "All sizes of this cut already have batches",
     "extraPiecesThreshold": "Extra Pieces Threshold",
     "extraPiecesThresholdHelp": "Leftover pieces below this threshold will be merged into the previous batch",

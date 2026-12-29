@@ -801,6 +801,7 @@
     "separateByMarkerPiece": "فصل حسب قطع الماركر",
     "markerPiece": "قطعة الماركر",
     "alreadyBatched": "تم إنشاء دفعاته",
+    "fromSize": "محوّل من مقاس",
     "cutFullyBatched": "تم إنشاء دفعات لكل مقاسات هذا القص بالفعل",
     "extraPiecesThreshold": "عتبة القطع الإضافية",
     "extraPiecesThresholdHelp": "سيتم دمج القطع المتبقية التي تقل عن هذه العتبة في الدفعة السابقة",

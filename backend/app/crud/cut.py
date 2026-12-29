@@ -236,6 +236,7 @@ def get_all_cut_details(
     for cut_id in cut_ids:
         if cut_id in cuts_dict:
             cuts_list.append(cuts_dict[cut_id])
+    apply_size_transitions(db, cuts_list)
     
     cuts_list.sort(
         key=lambda x: (
@@ -269,6 +270,50 @@ def get_cut_sequence_per_job_order(db: Session, job_order_id: int, cut_id: int) 
             f"cut_id {cut_id} is not among cuts for job_order_id {job_order_id}"
         ) from exc
     return idx + 1
+
+
+def apply_size_transitions(db: Session, cuts: List[Dict[str, Any]]) -> None:
+    """Make each size's total_pieces include the cut's size transitions, in place.
+
+    ops.cut_details_view counts pieces from the marker (ratio x layers). That count is kept
+    as marker_pieces. A size that only exists because of a transition is added to the list.
+    """
+    by_cut = {cut["cut_id"]: {s["size_value"]: s for s in cut["sizes"]} for cut in cuts}
+    for sizes in by_cut.values():
+        for size in sizes.values():
+            size["marker_pieces"] = size["total_pieces"]
+    if not by_cut:
+        return
+
+    rows = db.execute(
+        text("""
+            SELECT t.cut_id, i.item_id, i.size_id, s.size_value, SUM(t.change) AS change
+            FROM (
+                SELECT cut_id, from_item_id AS item_id, -quantity AS change FROM ops.cut_size_transitions
+                UNION ALL
+                SELECT cut_id, to_item_id, quantity FROM ops.cut_size_transitions
+            ) t
+            JOIN core.job_order_items i ON i.item_id = t.item_id
+            JOIN core.sizes s ON s.size_id = i.size_id
+            WHERE t.cut_id = ANY(:cut_ids)
+            GROUP BY t.cut_id, i.item_id, i.size_id, s.size_value
+            ORDER BY i.item_id
+        """),
+        {"cut_ids": list(by_cut)},
+    ).fetchall()
+    for row in rows:
+        size = by_cut[row.cut_id].get(row.size_value)
+        if size is None:
+            size = {
+                "size_id": row.size_id,
+                "size_value": row.size_value,
+                "item_id": row.item_id,
+                "total_pieces": 0,
+                "marker_pieces": 0,
+            }
+            by_cut[row.cut_id][row.size_value] = size
+            next(c for c in cuts if c["cut_id"] == row.cut_id)["sizes"].append(size)
+        size["total_pieces"] += int(row.change)
 
 
 def get_batch_counts_by_size(db: Session, cut_id: int) -> Dict[int, int]:
@@ -352,7 +397,6 @@ def get_cut_details_by_id(db: Session, cut_id: int) -> Optional[Dict[str, Any]]:
     if not rows:
         return None
     
-    batch_counts = get_batch_counts_by_size(db, cut_id)
     cut_data = None
     sizes = []
     
@@ -394,13 +438,14 @@ def get_cut_details_by_id(db: Session, cut_id: int) -> Optional[Dict[str, Any]]:
             "item_id": row.item_id,
             "total_pieces": row.total_pieces,
             "ratio": item_ratio,  # Include ratio for each size
-            "batch_count": batch_counts.get(row.size_id, 0),
         })
     
     if not cut_data:
         return None
     
     cut_data["sizes"] = sizes
+    apply_size_transitions(db, [cut_data])
+    cut_data["batched_size_ids"] = list(get_batch_counts_by_size(db, cut_id))
     
     # Attach job order print configuration
     try:

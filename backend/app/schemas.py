@@ -1518,7 +1518,6 @@ class CutSizeDetail(BaseModel):
     item_id: int
     total_pieces: int
     ratio: Optional[float] = None  # Ratio (pieces per layer) for this size
-    batch_count: int = 0  # Batches already created from this cut for this size
 
     class Config:
         from_attributes = True
@@ -1575,6 +1574,7 @@ class CutDetailsResponse(BaseModel):
     requires_printing: bool = False
     job_order_print_config: Optional[Dict[str, Any]] = None
     sizes: List[CutSizeDetail]
+    batched_size_ids: List[int] = []  # Sizes that already have batches from this cut
     rolls: List[CutRoll] = []
     transitions: List[CutSizeTransition] = []
 
@@ -1659,6 +1659,7 @@ class GeneratedBatch(BaseModel):
     serial_number: Optional[int] = None
     layers: Optional[int] = None
     marker_piece: Optional[int] = None  # preview only, not stored
+    from_size: Optional[str] = None  # set for size transition batches; preview only
 
 class BatchSubmitRequest(BaseModel):
     batches: List[GeneratedBatch]

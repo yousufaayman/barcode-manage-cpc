@@ -670,6 +670,7 @@ export interface GeneratedBatch {
   serial_number?: number;
   layers?: number;
   marker_piece?: number | null;
+  from_size?: string | null;
 }
 
 export interface BatchSubmitRequest {
@@ -1193,7 +1194,6 @@ export interface CutSizeDetail {
   item_id: number;
   total_pieces: number;
   ratio?: number | null; // Ratio (pieces per layer) for this size
-  batch_count?: number; // Batches already created from this cut for this size
 }
 
 export type CutPrintStatus = 'pending' | 'in_progress' | 'completed';
@@ -1251,6 +1251,7 @@ export interface CutDetailsFull extends CutDetails {
   job_order_items_ratios?: { [key: string]: number } | null; // JSONB ratios: {"item_id": ratio}
   rolls: CutRoll[];
   transitions: CutSizeTransition[];
+  batched_size_ids?: number[]; // Sizes that already have batches from this cut
 }
 
 export interface CutDetailsListResponse {

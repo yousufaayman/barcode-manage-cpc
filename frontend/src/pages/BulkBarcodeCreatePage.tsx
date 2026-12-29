@@ -44,6 +44,7 @@ interface GeneratedBatch {
   serial_number?: number;
   layers?: number;
   marker_piece?: number | null;
+  from_size?: string | null;
 }
 
 type GenerationMode = 'auto' | 'manual';
@@ -519,7 +520,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
         .then(cut => {
           if (ignore) return;
           const sizes = cut.sizes?.map((s: any) => s.size_value) || [];
-          const batched = new Set<string>((cut.sizes || []).filter(s => (s.batch_count || 0) > 0).map(s => s.size_value));
+          const batched = new Set<string>((cut.sizes || []).filter(s => cut.batched_size_ids?.includes(s.size_id)).map(s => s.size_value));
           setCutSizes(sizes);
           setBatchedSizes(batched);
           setSelectedSizes(new Set(sizes.filter((size: string) => !batched.has(size))));
@@ -974,7 +975,14 @@ const BulkBarcodeCreatePage: React.FC = () => {
                             {generatedBatches.map((batch) => (
                               <TableRow key={batch.batch}>
                                 <TableCell className="font-medium">{batch.batch}</TableCell>
-                                <TableCell>{batch.size}</TableCell>
+                                <TableCell>
+                                  {batch.size}
+                                  {batch.from_size && (
+                                    <span className="text-xs text-gray-500 ms-2">
+                                      ({t('batchGeneration.fromSize', 'from')} {batch.from_size})
+                                    </span>
+                                  )}
+                                </TableCell>
                                 {showMarkerPiece && <TableCell>{batch.marker_piece}</TableCell>}
                                 <TableCell>{batch.quantity}</TableCell>
                                 <TableCell className="font-mono text-sm">{batch.barcode}</TableCell>
