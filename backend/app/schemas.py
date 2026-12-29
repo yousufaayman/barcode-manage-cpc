@@ -1581,6 +1581,21 @@ class CutDetailsResponse(BaseModel):
     class Config:
         from_attributes = True
 
+class CutBatchSizeSummary(BaseModel):
+    size_id: int
+    size_value: str
+    batch_count: int
+    total_pieces: int
+    progressed_count: int  # Batches that already moved past the start of cutting
+
+class CutBatchesDeleteRequest(BaseModel):
+    size_ids: List[int] = Field(min_length=1)
+    expected_batch_count: int  # Count the user confirmed; refused if it changed since
+
+class CutBatchesDeleteResponse(BaseModel):
+    cut_id: int
+    deleted_count: int
+
 class CutDetailsListResponse(BaseModel):
     cuts: List[CutDetailsResponse]
     total: int

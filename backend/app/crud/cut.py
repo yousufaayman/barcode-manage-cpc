@@ -325,6 +325,58 @@ def get_batch_counts_by_size(db: Session, cut_id: int) -> Dict[int, int]:
     return {row[0]: row[1] for row in rows}
 
 
+def get_cut_batch_summary(db: Session, cut_id: int) -> List[Dict[str, Any]]:
+    """Batches created from this cut, per size. New batches start in phase 1 as 'In Progress'."""
+    rows = db.execute(
+        text("""
+            SELECT b.size_id, s.size_value,
+                   count(*) AS batch_count,
+                   coalesce(sum(b.quantity), 0) AS total_pieces,
+                   count(*) FILTER (
+                       WHERE b.current_phase IS DISTINCT FROM 1
+                          OR b.status IS DISTINCT FROM 'In Progress'
+                   ) AS progressed_count
+            FROM ops.batches b
+            JOIN core.sizes s ON s.size_id = b.size_id
+            WHERE b.cut_id = :cut_id
+            GROUP BY b.size_id, s.size_value
+            ORDER BY b.size_id
+        """),
+        {"cut_id": cut_id},
+    ).mappings()
+    return [dict(row) for row in rows]
+
+
+def delete_cut_batches(
+    db: Session, cut_id: int, size_ids: List[int], expected_batch_count: int
+) -> Optional[int]:
+    """Delete the batches created from this cut for the given sizes, all or none.
+
+    Scan events, history, rejections and ledger rows go with them (ON DELETE CASCADE).
+    Returns the number deleted, or None if the cut does not exist.
+    """
+    # Same lock as batch submit, so a size cannot be batched and deleted at the same time
+    cut = db.execute(
+        text("SELECT cut_id FROM ops.cut_details WHERE cut_id = :cut_id FOR UPDATE"),
+        {"cut_id": cut_id},
+    ).fetchone()
+    if not cut:
+        return None
+
+    deleted = db.execute(
+        text("DELETE FROM ops.batches WHERE cut_id = :cut_id AND size_id = ANY(:size_ids)"),
+        {"cut_id": cut_id, "size_ids": size_ids},
+    ).rowcount
+    if deleted != expected_batch_count:
+        db.rollback()
+        raise ValueError(
+            "No batches were deleted. The batches of this cut have changed. "
+            "Please check them and try again."
+        )
+    db.commit()
+    return deleted
+
+
 def get_cut_details_by_id(db: Session, cut_id: int) -> Optional[Dict[str, Any]]:
     """Get cut details by cut_id from the cut_details_view with rolls and transitions"""
     # First, get the ratios and marker_length from the cut_details table directly

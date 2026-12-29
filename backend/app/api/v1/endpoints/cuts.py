@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Optional
@@ -6,10 +8,11 @@ from sqlalchemy import text
 from app.crud import cut as cut_crud
 from app import schemas
 from app.db.session import get_db
-from app.core.deps import get_current_user
+from app.core.deps import get_current_general_ops_or_above, get_current_user
 from app.crud.user import get_user_roles_in_system
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 CUT_NOT_FOUND = "Cut not found"
 
@@ -239,6 +242,60 @@ def update_cut(
         raise HTTPException(status_code=status_code, detail=message)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error updating cut: {str(e)}")
+
+
+@router.get(
+    "/{cut_id}/batches",
+    response_model=List[schemas.CutBatchSizeSummary],
+    responses={403: {"description": "Admin or General Operations only."}},
+)
+def get_cut_batch_summary(
+    cut_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[schemas.User, Depends(get_current_general_ops_or_above)],
+):
+    """Batches created from a cut, summarised per size."""
+    return cut_crud.get_cut_batch_summary(db, cut_id=cut_id)
+
+
+@router.post(
+    "/{cut_id}/batches/delete",
+    response_model=schemas.CutBatchesDeleteResponse,
+    responses={
+        403: {"description": "Admin or General Operations only."},
+        404: {"description": CUT_NOT_FOUND},
+        409: {"description": "The batches changed since they were confirmed."},
+        500: {"description": "Error deleting batches."},
+    },
+)
+def delete_cut_batches(
+    cut_id: int,
+    request: schemas.CutBatchesDeleteRequest,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[schemas.User, Depends(get_current_general_ops_or_above)],
+):
+    """Permanently delete the batches created from a cut, for the selected sizes."""
+    username = current_user.username
+    try:
+        deleted = cut_crud.delete_cut_batches(
+            db,
+            cut_id=cut_id,
+            size_ids=request.size_ids,
+            expected_batch_count=request.expected_batch_count,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        db.rollback()
+        logger.exception("Deleting batches of cut %s failed", cut_id)
+        raise HTTPException(status_code=500, detail=f"No batches were deleted: {str(e)}")
+    if deleted is None:
+        raise HTTPException(status_code=404, detail=CUT_NOT_FOUND)
+    logger.warning(
+        "User %s deleted %s batches of cut %s (size ids %s)",
+        username, deleted, cut_id, request.size_ids,
+    )
+    return schemas.CutBatchesDeleteResponse(cut_id=cut_id, deleted_count=deleted)
 
 
 @router.delete(
