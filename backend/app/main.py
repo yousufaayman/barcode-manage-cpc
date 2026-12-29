@@ -78,23 +78,26 @@ async def startup_event():
     else:
         logger.error("Database connection test failed")
     
-    # Initialize database
-    init_db()
-    # Ensure triggers/functions are up to date (ops batch triggers, etc.)
-    try:
-        create_triggers_and_functions()
-    except Exception as e:
-        logger.warning(f"Could not create DB triggers/functions: {e}")
+    if settings.RUN_STARTUP_DDL:
+        # Initialize database
+        init_db()
+        # Ensure triggers/functions are up to date (ops batch triggers, etc.)
+        try:
+            create_triggers_and_functions()
+        except Exception as e:
+            logger.warning(f"Could not create DB triggers/functions: {e}")
 
-    # Reporting refresh: queue table, triggers on assignments/production_history, and
-    # reporting.refresh_worker_daily_stage_production / refresh_stale_summaries live here.
-    # This must run on startup — it is not part of create_triggers_and_functions().
-    try:
-        create_summary_refresh_functions()
-        logger.info("Summary/reporting refresh functions and triggers applied")
-    except Exception as e:
-        logger.warning(f"Could not create summary/reporting refresh functions: {e}")
-    
+        # Reporting refresh: queue table, triggers on assignments/production_history, and
+        # reporting.refresh_worker_daily_stage_production / refresh_stale_summaries live here.
+        # This must run on startup — it is not part of create_triggers_and_functions().
+        try:
+            create_summary_refresh_functions()
+            logger.info("Summary/reporting refresh functions and triggers applied")
+        except Exception as e:
+            logger.warning(f"Could not create summary/reporting refresh functions: {e}")
+    else:
+        logger.info("RUN_STARTUP_DDL is off: schema is managed by Atlas (cpc-db), skipping startup DDL")
+
     # Verify admin user exists in OPS system
     verify_admin_user_exists()
     

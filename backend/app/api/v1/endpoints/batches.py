@@ -741,7 +741,8 @@ def generate_batches(
     """Generate batches from a cut based on rolls, layers, size ratios, and size transitions.
     
     Modes:
-    - "auto": One batch per roll (default)
+    - "auto": One batch per roll (default). With separate_by_marker_piece, one batch
+      per roll per marker piece (ratio M:2 gives two M batches)
     - "manual": User defines quantity per batch per size
     
     The cut_number should be in format "CUT-{cut_id}" (e.g., "CUT-1")
@@ -779,7 +780,8 @@ def generate_batches(
                 request.job_order_id, 
                 cut_id,
                 max_batch_size=max_batch_size,
-                extra_pieces_threshold=extra_threshold
+                extra_pieces_threshold=extra_threshold,
+                separate_by_marker_piece=request.separate_by_marker_piece
             )
         
         return batches

@@ -1645,6 +1645,7 @@ class BatchGenerateRequest(BaseModel):
     quantity_per_batch: Optional[Dict[str, int]] = None
     extra_pieces_threshold: Optional[int] = 5
     max_batch_size: Optional[int] = None
+    separate_by_marker_piece: bool = False  # auto mode only
 
 
 class GeneratedBatch(BaseModel):
@@ -1655,6 +1656,7 @@ class GeneratedBatch(BaseModel):
     size_id: Optional[int] = None
     serial_number: Optional[int] = None
     layers: Optional[int] = None
+    marker_piece: Optional[int] = None  # preview only, not stored
 
 class BatchSubmitRequest(BaseModel):
     batches: List[GeneratedBatch]
