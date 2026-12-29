@@ -669,6 +669,7 @@ export interface GeneratedBatch {
   size_id?: number;
   serial_number?: number;
   layers?: number;
+  marker_piece?: number | null;
 }
 
 export interface BatchSubmitRequest {
@@ -684,7 +685,8 @@ export const batchApi = {
     mode?: string,
     quantityPerBatch?: Record<string, number>,
     extraPiecesThreshold?: number,
-    maxBatchSize?: number
+    maxBatchSize?: number,
+    separateByMarkerPiece?: boolean
   ): Promise<GeneratedBatch[]> => {
     const requestData: any = {
       job_order_id: jobOrderId,
@@ -702,6 +704,7 @@ export const batchApi = {
       if (extraPiecesThreshold !== undefined) {
         requestData.extra_pieces_threshold = extraPiecesThreshold;
       }
+      requestData.separate_by_marker_piece = !!separateByMarkerPiece;
     }
 
     const response = await api.post('/batches/generate', requestData);
