@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from sqlalchemy.orm import Session
-from typing import List, Dict, Any, Optional, Tuple, Union
+from typing import List, Dict, Any, Optional, Tuple, Union, NoReturn
 import pandas as pd
 from .. import models, schemas
 from datetime import datetime
@@ -179,7 +179,11 @@ def get_batches(db: Session, skip: int = 0, limit: int = 100):
         for batch in batches
     ]
 
-def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDegreeBatchCreate], user_id: Optional[int] = None):
+def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDegreeBatchCreate], user_id: Optional[int] = None, autocommit: bool = True):
+    """Create a batch and its first scan event.
+
+    Pass autocommit=False to save several batches in one transaction; the caller commits.
+    """
     try:
         batch_data = batch.dict()
         
@@ -188,7 +192,7 @@ def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDe
         
         db_batch = models.Batch(**batch_data)
         db.add(db_batch)
-        db.commit()
+        db.flush()
         db.refresh(db_batch)
         
         # Create initial scan event for the new batch
@@ -202,6 +206,7 @@ def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDe
                 new_quantity=db_batch.quantity,
                 new_phase=db_batch.current_phase,
                 user_id=user_id,
+                autocommit=autocommit,
             ),
         )
         
@@ -1183,355 +1188,36 @@ def get_detailed_events_by_batch(db: Session, batch_id: int, limit: int = 100):
     return events 
 
 
-def _group_batches_by_size_sorted(
-    batches: List[Dict[str, Any]],
-) -> Dict[str, List[Dict[str, Any]]]:
-    batches_by_size: Dict[str, List[Dict[str, Any]]] = {}
-    for batch in batches:
-        size_value = batch.get("size")
-        if not size_value:
-            continue
-        batches_by_size.setdefault(size_value, []).append(batch)
-    for lst in batches_by_size.values():
-        lst.sort(key=lambda x: x.get("batch", 0))
-    return batches_by_size
-
-
-def _transition_resolve_items_and_sizes(
-    db: Session, transition: Dict[str, Any]
-) -> Optional[Tuple[int, models.Size, models.Size]]:
-    transition_qty = transition.get("quantity", 0)
-    if transition_qty <= 0:
-        return None
-    from_item_id = transition.get("from_item_id")
-    to_item_id = transition.get("to_item_id")
-    from_item = (
-        db.query(models.JobOrderItem)
-        .filter(models.JobOrderItem.item_id == from_item_id)
-        .first()
-    )
-    to_item = (
-        db.query(models.JobOrderItem)
-        .filter(models.JobOrderItem.item_id == to_item_id)
-        .first()
-    )
-    if not from_item or not to_item:
-        return None
-    from_size = (
-        db.query(models.Size).filter(models.Size.size_id == from_item.size_id).first()
-    )
-    to_size = db.query(models.Size).filter(models.Size.size_id == to_item.size_id).first()
-    if not from_size or not to_size:
-        return None
-    return transition_qty, from_size, to_size
-
-
-def _deduct_qty_from_last_source_batch(
-    db: Session,
-    job_order_id: int,
-    color_id: int,
-    batches_by_size: Dict[str, List[Dict[str, Any]]],
-    from_size_value: str,
-    qty_to_deduct: int,
-) -> int:
-    """Deduct up to qty_to_deduct from the last batch of from_size_value; return quantity to move."""
-    from ..crud.helpers import generate_barcode_string, get_next_serial_number
-
-    source_batches = batches_by_size.get(from_size_value, [])
-    if not source_batches:
-        return 0
-
-    last_source_batch = source_batches[-1]
-    batch_qty = last_source_batch.get("quantity", 0)
-    from_size_id = last_source_batch.get("size_id")
-
-    if batch_qty >= qty_to_deduct:
-        last_source_batch["quantity"] = batch_qty - qty_to_deduct
-        qty_to_add = qty_to_deduct
-    else:
-        last_source_batch["quantity"] = 0
-        qty_to_add = batch_qty
-
-    serial_number = last_source_batch.get("serial_number")
-    if not serial_number:
-        serial_number = get_next_serial_number(db, job_order_id, from_size_id, color_id)
-        last_source_batch["serial_number"] = serial_number
-
-    layers = max(1, last_source_batch.get("layers", 1))
-    last_source_batch["barcode"] = generate_barcode_string(
-        job_order_id, from_size_id, color_id, layers, serial_number
-    )
-    return qty_to_add
-
-
-def _fill_first_target_batch(
-    db: Session,
-    job_order_id: int,
-    color_id: int,
-    first_target_batch: Dict[str, Any],
-    to_size_id: int,
-    layers: int,
-    qty_to_add: int,
-    max_batch_size: Optional[int],
-) -> int:
-    """Add quantity to the first target batch; return qty_remaining."""
-    from ..crud.helpers import generate_barcode_string, get_next_serial_number
-
-    current_qty = first_target_batch.get("quantity", 0)
-
-    if max_batch_size:
-        available_space = max_batch_size - current_qty
-        if available_space <= 0:
-            return qty_to_add
-        qty_to_add_to_batch = min(qty_to_add, available_space)
-    else:
-        qty_to_add_to_batch = qty_to_add
-
-    first_target_batch["quantity"] = current_qty + qty_to_add_to_batch
-
-    serial_number = first_target_batch.get("serial_number")
-    if not serial_number:
-        serial_number = get_next_serial_number(db, job_order_id, to_size_id, color_id)
-        first_target_batch["serial_number"] = serial_number
-
-    first_target_batch["barcode"] = generate_barcode_string(
-        job_order_id, to_size_id, color_id, layers, serial_number
-    )
-
-    return qty_to_add - qty_to_add_to_batch
-
-
-def _spawn_batches_for_remaining_qty(
-    db: Session,
-    batches: List[Dict[str, Any]],
-    batches_by_size: Dict[str, List[Dict[str, Any]]],
-    job_order_id: int,
-    color_id: int,
-    to_size_value: str,
-    to_size_id: int,
-    layers: int,
-    qty_remaining: int,
-    max_batch_size: Optional[int],
-) -> None:
-    from ..crud.helpers import generate_barcode_string, get_next_serial_number
-
-    if qty_remaining <= 0:
-        return
-
-    max_batch_num = max((b.get("batch", 0) for b in batches), default=0)
-    next_batch_num = max_batch_num + 1
-
-    while qty_remaining > 0:
-        batch_qty = min(qty_remaining, max_batch_size) if max_batch_size else qty_remaining
-        serial_number = get_next_serial_number(db, job_order_id, to_size_id, color_id)
-        barcode = generate_barcode_string(
-            job_order_id, to_size_id, color_id, layers, serial_number
-        )
-        new_batch = {
-            "batch": next_batch_num,
-            "size": to_size_value,
-            "quantity": batch_qty,
-            "barcode": barcode,
-            "size_id": to_size_id,
-            "serial_number": serial_number,
-            "layers": layers,
-        }
-        batches.append(new_batch)
-        batches_by_size.setdefault(to_size_value, []).append(new_batch)
-        batches_by_size[to_size_value].sort(key=lambda x: x.get("batch", 0))
-        qty_remaining -= batch_qty
-        next_batch_num += 1
-
-
-def _add_transition_qty_to_target_size(
-    db: Session,
-    batches: List[Dict[str, Any]],
-    batches_by_size: Dict[str, List[Dict[str, Any]]],
-    job_order_id: int,
-    color_id: int,
-    from_size_value: str,
-    to_size_value: str,
-    to_size_id: int,
-    qty_to_add: int,
-    max_batch_size: Optional[int],
-) -> None:
-    if qty_to_add <= 0:
-        return
-
-    source_batches = batches_by_size.get(from_size_value, [])
-    target_batches = batches_by_size.get(to_size_value, [])
-
-    if target_batches:
-        layers = max(1, target_batches[0].get("layers", 1))
-    elif source_batches:
-        layers = max(1, source_batches[-1].get("layers", 1))
-    else:
-        layers = 1
-
-    qty_remaining = qty_to_add
-    if target_batches:
-        qty_remaining = _fill_first_target_batch(
-            db,
-            job_order_id,
-            color_id,
-            target_batches[0],
-            to_size_id,
-            layers,
-            qty_to_add,
-            max_batch_size,
-        )
-
-    _spawn_batches_for_remaining_qty(
-        db,
-        batches,
-        batches_by_size,
-        job_order_id,
-        color_id,
-        to_size_value,
-        to_size_id,
-        layers,
-        qty_remaining,
-        max_batch_size,
-    )
-
-
-def _merge_sub_threshold_batches_once(
-    db: Session,
-    batches: List[Dict[str, Any]],
-    job_order_id: int,
-    color_id: int,
-    extra_pieces_threshold: int,
-) -> Tuple[List[Dict[str, Any]], bool]:
-    from ..crud.helpers import generate_barcode_string, get_next_serial_number
-
-    batches_by_size = _group_batches_by_size_sorted(batches)
-    merged_any = False
-    final_batches: List[Dict[str, Any]] = []
-
-    for _size_value, size_batches in batches_by_size.items():
-        for i, batch in enumerate(size_batches):
-            qty = batch.get("quantity", 0)
-            if qty < extra_pieces_threshold and qty > 0 and i > 0:
-                prev_batch = size_batches[i - 1]
-                prev_qty = prev_batch.get("quantity", 0)
-                prev_batch["quantity"] = prev_qty + qty
-
-                size_id = prev_batch.get("size_id")
-                serial_number = prev_batch.get("serial_number")
-                if not serial_number:
-                    serial_number = get_next_serial_number(db, job_order_id, size_id, color_id)
-                    prev_batch["serial_number"] = serial_number
-
-                layers = max(1, prev_batch.get("layers", 1))
-                prev_batch["barcode"] = generate_barcode_string(
-                    job_order_id, size_id, color_id, layers, serial_number
-                )
-                merged_any = True
-            else:
-                final_batches.append(batch)
-
-    return final_batches, merged_any
-
-
-def _apply_threshold_merging_until_stable(
-    db: Session,
-    batches: List[Dict[str, Any]],
-    job_order_id: int,
-    color_id: int,
-    extra_pieces_threshold: int,
-) -> List[Dict[str, Any]]:
-    max_iterations = 10
-    current = batches
-    for _ in range(max_iterations):
-        current, merged_any = _merge_sub_threshold_batches_once(
-            db, current, job_order_id, color_id, extra_pieces_threshold
-        )
-        if not merged_any:
-            break
-    return current
-
-
 def _renumber_batches_sequential(batches: List[Dict[str, Any]]) -> None:
     batches.sort(key=lambda x: (x.get("size", ""), x.get("batch", 0)))
     for i, batch in enumerate(batches, 1):
         batch["batch"] = i
 
 
-def apply_size_transitions_to_batches(
-    db: Session,
-    batches: List[Dict[str, Any]],
-    transitions: List[Dict[str, Any]],
-    job_order_id: int,
-    color_id: int,
-    max_batch_size: Optional[int] = None,
-    extra_pieces_threshold: Optional[int] = None,
-) -> List[Dict[str, Any]]:
-    """Apply size transitions to generated batches.
+def _cut_size_transitions(cut_details: dict) -> List[Dict[str, Any]]:
+    """The cut's size transitions, in entry order, that actually move pieces."""
+    return [
+        t for t in cut_details.get("transitions") or []
+        if t["quantity"] > 0 and t["from_size_id"] != t["to_size_id"]
+    ]
 
-    For each transition:
-    1. Deduct from LAST batch of source size only
-    2. Add to FIRST batch of target size only
-    3. Create new batches if needed for remaining quantity
-    4. Apply threshold merging after transitions
 
-    CRITICAL: Size transitions should only be applied to:
-    - The last batch of the transitioned-from size (for deduction)
-    - The first batch of the transitioned-to size (for addition)
-    """
-    if not transitions:
-        return batches
-
-    job_order = (
-        db.query(models.JobOrder)
-        .filter(models.JobOrder.job_order_id == job_order_id)
-        .first()
+def _raise_transition_too_large(transition: Dict[str, Any], available: int) -> NoReturn:
+    raise ValueError(
+        f"Size transition {transition['from_size_value']} to {transition['to_size_value']} moves "
+        f"{transition['quantity']} pieces, but only {available} are available. Please correct the cut."
     )
-    if not job_order:
-        return batches
 
-    batches_by_size = _group_batches_by_size_sorted(batches)
 
-    for transition in transitions:
-        resolved = _transition_resolve_items_and_sizes(db, transition)
-        if not resolved:
-            continue
-        transition_qty, from_size, to_size = resolved
-        qty_to_add = _deduct_qty_from_last_source_batch(
-            db,
-            job_order_id,
-            color_id,
-            batches_by_size,
-            from_size.size_value,
-            transition_qty,
-        )
-        _add_transition_qty_to_target_size(
-            db,
-            batches,
-            batches_by_size,
-            job_order_id,
-            color_id,
-            from_size.size_value,
-            to_size.size_value,
-            to_size.size_id,
-            qty_to_add,
-            max_batch_size,
-        )
-
-    batches = [b for b in batches if b.get("quantity", 0) > 0]
-
-    if extra_pieces_threshold:
-        batches = _apply_threshold_merging_until_stable(
-            db, batches, job_order_id, color_id, extra_pieces_threshold
-        )
-
-    _renumber_batches_sequential(batches)
-    return batches
+def _last_roll_number(rolls: List[Any]) -> int:
+    return max((int(r.get("roll_number", 1)) for r in rolls if r.get("num_of_layers")), default=1)
 
 
 def _manual_cut_load_and_validate(
     db: Session, job_order_id: int, cut_id: int
-) -> Tuple[int, List[Any], int, Dict[str, int]]:
-    """Load cut details, validate job order, return cut_seq, rolls, color_id, totals per size (string keys)."""
+) -> Tuple[int, List[Any], int, Dict[str, int], List[Dict[str, Any]]]:
+    """Load cut details, validate job order, return cut_seq, rolls, color_id, totals per size
+    (string keys, after taking out transitioned pieces) and the size transitions."""
     from ..crud import cut as cut_crud
 
     cut_details = cut_crud.get_cut_details_by_id(db, cut_id)
@@ -1555,12 +1241,19 @@ def _manual_cut_load_and_validate(
     total_size_quantities: Dict[str, int] = {}
     for s in cut_details.get("sizes") or []:
         sv = s.get("size_value")
-        tp = s.get("total_pieces")
+        tp = s.get("marker_pieces")  # before size transitions
         if not sv or tp is None:
             continue
         total_size_quantities[str(sv)] = int(tp)
 
-    return cut_seq, rolls, color_id, total_size_quantities
+    transitions = _cut_size_transitions(cut_details)
+    for t in transitions:
+        available = total_size_quantities.get(t["from_size_value"], 0)
+        if t["quantity"] > available:
+            _raise_transition_too_large(t, available)
+        total_size_quantities[t["from_size_value"]] = available - t["quantity"]
+
+    return cut_seq, rolls, color_id, total_size_quantities, transitions
 
 
 def _alloc_serial_manual(
@@ -1637,7 +1330,7 @@ def _build_one_size_batches_manual(
         batch_number += 1
 
     if leftover > 0:
-        if leftover >= extra_pieces_threshold:
+        if leftover >= extra_pieces_threshold or not size_batches:
             serial_number = _alloc_serial_manual(
                 serial_counters, db, job_order_id, size_id, color_id
             )
@@ -1790,9 +1483,8 @@ def generate_batches_from_cut_manual(
        - Create full batches with qty_per_batch quantity
        - If leftover >= threshold: create extra batch
        - If leftover < threshold: merge into last batch
-    3. Apply size transitions to batches AFTER creation:
-       - Deduct from LAST batch of transitioned-from size only
-       - Add to FIRST batch of transitioned-to size only
+    3. Size transitions: the pieces are taken off the source size's total before batching,
+       and become separate batches of the target size
     4. Apply threshold merging:
        - Merge batches with quantity < threshold into previous batch of same size
        - Iterate until no more merges needed
@@ -1801,15 +1493,14 @@ def generate_batches_from_cut_manual(
        - Raise error if pieces are lost
 
     Rules:
-    - Size transitions are applied AFTER batch creation
-    - Transitions only affect: last batch of source size and last batch of target size
+    - Transition batches are never merged with the target size's normal batches
     - Never remove or add pieces beyond the total defined by the user
     - After transitions, total quantity per size must match: original ± transition changes
     - No pieces should be lost in the process
     - All batches below threshold should be merged backward
     - If max_batch_size is set and qty_per_batch exceeds it, use max_batch_size
     """
-    cut_seq, rolls, color_id, total_size_quantities = _manual_cut_load_and_validate(
+    cut_seq, rolls, color_id, total_size_quantities, transitions = _manual_cut_load_and_validate(
         db, job_order_id, cut_id
     )
 
@@ -1842,6 +1533,31 @@ def generate_batches_from_cut_manual(
         )
         batches.extend(size_batches)
 
+    transition_batches: List[Dict[str, Any]] = []
+    last_roll = [{"roll_number": _last_roll_number(rolls)}]
+    for t in transitions:
+        qty_per_batch = quantity_per_batch.get(t["to_size_value"], 0)
+        if qty_per_batch <= 0:
+            continue
+        if max_batch_size and qty_per_batch > max_batch_size:
+            qty_per_batch = max_batch_size
+        size_batches, batch_number = _build_one_size_batches_manual(
+            db,
+            job_order_id,
+            color_id,
+            t["to_size_value"],
+            t["quantity"],
+            qty_per_batch,
+            0,  # leftovers stay separate, so transition batches never exceed the limit
+            cut_seq,
+            last_roll,
+            batch_number,
+            serial_counters,
+        )
+        for batch in size_batches:
+            batch["from_size"] = t["from_size_value"]
+        transition_batches.extend(size_batches)
+
     if extra_pieces_threshold:
         batches = _manual_apply_threshold_merging_until_stable(
             db,
@@ -1852,11 +1568,11 @@ def generate_batches_from_cut_manual(
             serial_counters,
         )
 
-    _renumber_batches_sequential(batches)
-
     _validate_manual_batch_quantity_integrity(
         total_size_quantities, quantity_per_batch, batches
     )
+    batches.extend(transition_batches)
+    _renumber_batches_sequential(batches)
     return batches
 
 
@@ -1888,7 +1604,7 @@ def _expected_totals_by_size_id_from_cut(cut_details: dict) -> Dict[int, int]:
     expected: Dict[int, int] = {}
     for s in cut_details.get("sizes") or []:
         sid = s.get("size_id")
-        tp = s.get("total_pieces")
+        tp = s.get("marker_pieces")  # before size transitions
         if sid is None or tp is None:
             continue
         expected[int(sid)] = int(tp)
@@ -2091,6 +1807,48 @@ def _auto_cut_roll_batches_from_quantities(
     return roll_batches
 
 
+def _auto_cut_take_size_transitions(
+    transitions: List[Dict[str, Any]],
+    roll_meta: List[Tuple[int, int]],
+    roll_qty_by_size: Dict[int, Dict[int, int]],
+    cut_seq: int,
+) -> List[Dict[str, Any]]:
+    """Take transitioned pieces off the source size and return them as target size entries.
+
+    Pieces come off the last roll first (the top of the lay), continuing into earlier rolls
+    when that roll does not have enough. Each transition becomes one entry, even if it
+    crossed rolls, labelled with the first roll it was taken from.
+    """
+    entries: List[Dict[str, Any]] = []
+    for t in transitions:
+        size_id = t["from_size_id"]
+        available = sum(sizes.get(size_id, 0) for sizes in roll_qty_by_size.values())
+        if t["quantity"] > available:
+            _raise_transition_too_large(t, available)
+        remaining = t["quantity"]
+        first_roll: Optional[int] = None
+        for rid, roll_number in sorted(roll_meta, key=lambda r: r[1], reverse=True):
+            taken = min(remaining, roll_qty_by_size[rid].get(size_id, 0))
+            if taken <= 0:
+                continue
+            roll_qty_by_size[rid][size_id] -= taken
+            remaining -= taken
+            if first_roll is None:
+                first_roll = roll_number
+            if remaining == 0:
+                break
+        entries.append(
+            {
+                "size_id": t["to_size_id"],
+                "quantity": t["quantity"],
+                "layers": cut_seq * LAYERS_ROLL_MOD + first_roll,
+                "roll_number": first_roll,
+                "from_size": t["from_size_value"],
+            }
+        )
+    return entries
+
+
 def _auto_cut_split_roll_batches_by_marker_piece(
     roll_batches: List[Dict[str, Any]],
     layers_by_roll_number: Dict[int, int],
@@ -2127,19 +1885,13 @@ def _alloc_serial_auto_cut(
     layers_value: int,
     color_id: int,
 ) -> int:
+    from ..crud.helpers import get_next_serial_number
+
     key = (size_id, layers_value, color_id)
     if key not in serial_counters:
-        existing_count = (
-            db.query(models.Batch)
-            .filter(
-                models.Batch.job_order_id == job_order_id,
-                models.Batch.size_id == size_id,
-                models.Batch.color_id == color_id,
-                models.Batch.layers == layers_value,
-            )
-            .count()
+        serial_counters[key] = get_next_serial_number(
+            db, job_order_id, size_id, color_id, layers=layers_value
         )
-        serial_counters[key] = existing_count + 1
     else:
         serial_counters[key] += 1
     return serial_counters[key]
@@ -2442,16 +2194,14 @@ def generate_batches_from_cut(
          S:1 M:2 gives S, M, M instead of S, M
        - If max_batch_size is set and quantity > max_batch_size, split into multiple batches
        - If leftover < threshold, merge into previous batch
-    4. Apply size transitions to batches AFTER creation:
-       - Deduct from LAST batch of transitioned-from size only
-       - Add to FIRST batch of transitioned-to size only
-    5. Apply threshold merging after transitions
+    4. Size transitions are applied to the roll quantities before batching: pieces come off
+       the last roll first and become separate batches of the target size
+    5. Apply threshold merging (transition batches are never merged into normal batches)
     6. Validate quantity integrity
 
     Rules:
     - Each batch represents exactly one roll (do not combine rolls)
-    - Size transitions are applied AFTER batch creation
-    - Transitions only affect: last batch of source size and last batch of target size
+    - Exception: a transition batch can hold pieces from more than one roll
     - Each batch must have: batch number (sequential), size, quantity, barcode
     - Do not combine batches - even if two rolls produce same quantity, they are separate
     """
@@ -2471,6 +2221,12 @@ def generate_batches_from_cut(
     total_size_quantities = _auto_cut_apply_rounding_distribution(
         roll_meta, roll_qty_by_size, exact_by, frac_by, expected_from_cut
     )
+    transitions = _cut_size_transitions(cut_details)
+    transition_entries = _auto_cut_take_size_transitions(
+        transitions, roll_meta, roll_qty_by_size, cut_seq
+    )
+    for t in transitions:
+        total_size_quantities[t["from_size_id"]] -= t["quantity"]
     roll_batches = _auto_cut_roll_batches_from_quantities(
         roll_meta, roll_qty_by_size, cut_seq
     )
@@ -2483,10 +2239,11 @@ def generate_batches_from_cut(
         )
 
     batches: List[Dict[str, Any]] = []
+    transition_batches: List[Dict[str, Any]] = []
     batch_number = 1
     serial_counters: Dict[Tuple[int, int, int], int] = {}
 
-    for batch_info in roll_batches:
+    for batch_info in roll_batches + transition_entries:
         size_id = batch_info["size_id"]
         quantity = batch_info["quantity"]
         layers_value = batch_info["layers"]
@@ -2494,10 +2251,10 @@ def generate_batches_from_cut(
         size = db.query(models.Size).filter(models.Size.size_id == size_id).first()
         if not size:
             continue
-        first_new = len(batches)
+        new_batches: List[Dict[str, Any]] = []
         batch_number = _auto_cut_add_batches_for_roll_quantity(
             db,
-            batches,
+            new_batches,
             batch_number,
             serial_counters,
             job_order_id,
@@ -2508,11 +2265,13 @@ def generate_batches_from_cut(
             layers_value,
             roll_number,
             max_batch_size,
-            extra_pieces_threshold,
+            # leftovers stay separate, so transition batches never exceed the limit
+            None if batch_info.get("from_size") else extra_pieces_threshold,
         )
-        if separate_by_marker_piece:
-            for batch in batches[first_new:]:
-                batch["marker_piece"] = batch_info["marker_piece"]
+        for batch in new_batches:
+            batch["marker_piece"] = batch_info.get("marker_piece")
+            batch["from_size"] = batch_info.get("from_size")
+        (transition_batches if batch_info.get("from_size") else batches).extend(new_batches)
 
     if extra_pieces_threshold:
         batches = _auto_cut_apply_threshold_merging_size_roll_until_stable(
@@ -2525,8 +2284,9 @@ def generate_batches_from_cut(
             serial_counters,
         )
 
-    _renumber_batches_sequential(batches)
     _validate_auto_cut_quantity_integrity(
         total_size_quantities, batches, len(rolls)
     )
+    batches.extend(transition_batches)
+    _renumber_batches_sequential(batches)
     return batches

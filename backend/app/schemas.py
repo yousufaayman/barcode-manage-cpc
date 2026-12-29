@@ -691,6 +691,7 @@ class BatchBase(BaseModel):
 
 class BatchCreate(BatchBase):
     is_second_degree: bool = False
+    cut_id: Optional[int] = None
 
 class SecondDegreeBatchCreate(BaseModel):
     job_order_id: int
@@ -1573,6 +1574,7 @@ class CutDetailsResponse(BaseModel):
     requires_printing: bool = False
     job_order_print_config: Optional[Dict[str, Any]] = None
     sizes: List[CutSizeDetail]
+    batched_size_ids: List[int] = []  # Sizes that already have batches from this cut
     rolls: List[CutRoll] = []
     transitions: List[CutSizeTransition] = []
 
@@ -1657,8 +1659,10 @@ class GeneratedBatch(BaseModel):
     serial_number: Optional[int] = None
     layers: Optional[int] = None
     marker_piece: Optional[int] = None  # preview only, not stored
+    from_size: Optional[str] = None  # set for size transition batches; preview only
 
 class BatchSubmitRequest(BaseModel):
     batches: List[GeneratedBatch]
     job_order_id: int
     color_id: int
+    cut_id: Optional[int] = None  # required; optional here so old pages get a clear error

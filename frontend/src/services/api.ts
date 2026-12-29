@@ -670,12 +670,14 @@ export interface GeneratedBatch {
   serial_number?: number;
   layers?: number;
   marker_piece?: number | null;
+  from_size?: string | null;
 }
 
 export interface BatchSubmitRequest {
   batches: GeneratedBatch[];
   job_order_id: number;
   color_id: number;
+  cut_id: number;
 }
 
 export const batchApi = {
@@ -1249,6 +1251,7 @@ export interface CutDetailsFull extends CutDetails {
   job_order_items_ratios?: { [key: string]: number } | null; // JSONB ratios: {"item_id": ratio}
   rolls: CutRoll[];
   transitions: CutSizeTransition[];
+  batched_size_ids?: number[]; // Sizes that already have batches from this cut
 }
 
 export interface CutDetailsListResponse {
