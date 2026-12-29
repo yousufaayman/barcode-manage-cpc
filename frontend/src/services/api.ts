@@ -670,12 +670,14 @@ export interface GeneratedBatch {
   serial_number?: number;
   layers?: number;
   marker_piece?: number | null;
+  from_size?: string | null;
 }
 
 export interface BatchSubmitRequest {
   batches: GeneratedBatch[];
   job_order_id: number;
   color_id: number;
+  cut_id: number;
 }
 
 export const batchApi = {
@@ -1249,6 +1251,15 @@ export interface CutDetailsFull extends CutDetails {
   job_order_items_ratios?: { [key: string]: number } | null; // JSONB ratios: {"item_id": ratio}
   rolls: CutRoll[];
   transitions: CutSizeTransition[];
+  batched_size_ids?: number[]; // Sizes that already have batches from this cut
+}
+
+export interface CutBatchSizeSummary {
+  size_id: number;
+  size_value: string;
+  batch_count: number;
+  total_pieces: number;
+  progressed_count: number; // Batches that already moved past the start of cutting
 }
 
 export interface CutDetailsListResponse {
@@ -1297,6 +1308,23 @@ export const cutsApi = {
 
   getCutById: async (cutId: number): Promise<CutDetailsFull> => {
     const response = await api.get<CutDetailsFull>(`/cuts/${cutId}`);
+    return response.data;
+  },
+
+  getCutBatchSummary: async (cutId: number): Promise<CutBatchSizeSummary[]> => {
+    const response = await api.get<CutBatchSizeSummary[]>(`/cuts/${cutId}/batches`);
+    return response.data;
+  },
+
+  deleteCutBatches: async (
+    cutId: number,
+    sizeIds: number[],
+    expectedBatchCount: number
+  ): Promise<{ cut_id: number; deleted_count: number }> => {
+    const response = await api.post(`/cuts/${cutId}/batches/delete`, {
+      size_ids: sizeIds,
+      expected_batch_count: expectedBatchCount,
+    });
     return response.data;
   },
 

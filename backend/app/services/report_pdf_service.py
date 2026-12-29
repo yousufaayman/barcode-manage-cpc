@@ -27,6 +27,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.utils.size_sort import get_size_sort_key
+from app.crud.cut import apply_size_transitions
 from app.crud.tracking import get_sewing_daily_report_data
 from app.services.workers_production_breakdown import (
     build_all_workers_production_breakdown,
@@ -1373,6 +1374,8 @@ class ReportPDFService:
             if cid in cuts:
                 cuts[cid]["marker_length"] = float(m.marker_length) if m.marker_length is not None else None
                 cuts[cid]["material_name"] = getattr(m, "material_name", None) or ""
+
+        apply_size_transitions(db, list(cuts.values()))
 
         # Sort sizes using shared size order
         for cut in cuts.values():

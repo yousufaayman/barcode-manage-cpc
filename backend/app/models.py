@@ -359,6 +359,9 @@ class Batch(Base):
     status = Column(String(50), nullable=True)
     last_updated = Column(DateTime, server_default=func.now(), nullable=True)
     is_second_degree = Column(Boolean, nullable=False, default=False, server_default='false')
+    # Cut the batch was generated from (FK to ops.cut_details, which has no model here).
+    # NULL for second degree, compensation and rework batches, and old batches with no clear match.
+    cut_id = Column(Integer, nullable=True)
 
     # Relationships
     size = relationship("Size", back_populates="batches")

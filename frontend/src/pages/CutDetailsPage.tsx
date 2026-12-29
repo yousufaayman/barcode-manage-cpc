@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
+import DeleteCutBatchesDialog from '../components/DeleteCutBatchesDialog';
 import { useTranslation } from 'react-i18next';
 import { cutsApi, CutDetailsFull, CutPrintStatus } from '../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -22,6 +23,7 @@ import {
   Palette,
   Ruler,
   Tag,
+  Trash2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../hooks/use-toast';
@@ -52,6 +54,7 @@ const CutDetailsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusUpdating, setStatusUpdating] = useState(false);
+  const [deleteBatchesOpen, setDeleteBatchesOpen] = useState(false);
   const canEditCut = user?.role === 'admin' || user?.role === 'general_operations';
   const canUpdatePrintStatus = canEditCut || user?.role === 'cutting';
 
@@ -253,6 +256,14 @@ const CutDetailsPage: React.FC = () => {
 
   return (
     <Layout>
+      {canEditCut && (
+        <DeleteCutBatchesDialog
+          cutId={cut.cut_id}
+          open={deleteBatchesOpen}
+          onOpenChange={setDeleteBatchesOpen}
+          onDeleted={() => fetchCutDetails(cut.cut_id)}
+        />
+      )}
       <div className="p-6">
         <div className="mb-6">
           <Button
@@ -278,6 +289,16 @@ const CutDetailsPage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-3">
+              {canEditCut && (
+                <Button
+                  onClick={() => setDeleteBatchesOpen(true)}
+                  variant="destructive"
+                  className="flex items-center gap-2"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {t('cutDetailsPage.deleteBatches')}
+                </Button>
+              )}
               {canEditCut && (
                 <Button 
                   onClick={() => navigate(`/cutting/createcut?editCutId=${cut.cut_id}`)}
