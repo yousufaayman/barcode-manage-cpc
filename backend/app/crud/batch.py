@@ -179,7 +179,11 @@ def get_batches(db: Session, skip: int = 0, limit: int = 100):
         for batch in batches
     ]
 
-def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDegreeBatchCreate], user_id: Optional[int] = None):
+def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDegreeBatchCreate], user_id: Optional[int] = None, autocommit: bool = True):
+    """Create a batch and its first scan event.
+
+    Pass autocommit=False to save several batches in one transaction; the caller commits.
+    """
     try:
         batch_data = batch.dict()
         
@@ -188,7 +192,7 @@ def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDe
         
         db_batch = models.Batch(**batch_data)
         db.add(db_batch)
-        db.commit()
+        db.flush()
         db.refresh(db_batch)
         
         # Create initial scan event for the new batch
@@ -202,6 +206,7 @@ def create_batch(db: Session, batch: Union[schemas.BatchCreate, schemas.SecondDe
                 new_quantity=db_batch.quantity,
                 new_phase=db_batch.current_phase,
                 user_id=user_id,
+                autocommit=autocommit,
             ),
         )
         

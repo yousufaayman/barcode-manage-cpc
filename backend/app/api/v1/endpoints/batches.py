@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import List, Dict, Optional, Any, Annotated, Literal
+from typing import List, Dict, Optional, Any, Annotated, Literal, NoReturn
 import logging
 from app.crud import (
     get_clients,
@@ -793,6 +793,26 @@ def generate_batches(
         raise HTTPException(status_code=500, detail=f"Error generating batches: {str(e)}")
 
 
+def _raise_batches_not_saved(db: Session, error: Exception, batch_label: Optional[str] = None) -> NoReturn:
+    """Undo the whole request and tell the user, so batches are saved all or none."""
+    db.rollback()
+    if isinstance(error, HTTPException):
+        raise error
+    logger.error("Batch creation failed (%s): %s", batch_label or "commit", error, exc_info=error)
+    reason = str(getattr(error, "orig", None) or error).strip().split("\n")[0]
+    failed = f"{batch_label} could not be saved" if batch_label else "The batches could not be saved"
+    raise HTTPException(
+        status_code=500, detail=f"No batches were created. {failed}: {reason}"
+    ) from error
+
+
+def _commit_batches(db: Session) -> None:
+    try:
+        db.commit()
+    except Exception as e:
+        _raise_batches_not_saved(db, e)
+
+
 def _submit_resolve_size_id(db: Session, batch: schemas.GeneratedBatch) -> None:
     if batch.size_id:
         return
@@ -919,11 +939,11 @@ def _submit_process_one_batch(
     try:
         batch_create = _submit_build_batch_create(request, batch, color_id)
         user_id = current_user.id if current_user else None
-        db_batch = create_batch(db, batch_create, user_id=user_id)
+        db_batch = create_batch(db, batch_create, user_id=user_id, autocommit=False)
         db.refresh(db_batch)
         created_batches.append(_submit_batch_response_after_create(db, db_batch))
     except Exception as e:
-        logger.error(f"Error creating batch: {str(e)}")
+        _raise_batches_not_saved(db, e, f"Batch {batch.barcode} (size {batch.size})")
 
 
 @router.post(
@@ -931,6 +951,7 @@ def _submit_process_one_batch(
     response_model=schemas.BulkSubmitResponse,
     responses={
         400: {"description": "Invalid size or size/color not present on the job order."},
+        500: {"description": "A batch could not be saved; no batches were created."},
     },
 )
 def submit_generated_batches(
@@ -940,7 +961,7 @@ def submit_generated_batches(
 ):
     """Submit generated batches to database with duplicate checking.
 
-    Skips duplicates and reports them.
+    Skips duplicates and reports them. If any batch fails to save, none are saved.
     """
     color_id = request.color_id
     _submit_validate_all_batches(db, request, color_id)
@@ -958,6 +979,8 @@ def submit_generated_batches(
             duplicate_barcodes,
             created_batches,
         )
+
+    _commit_batches(db)
 
     message = f"Successfully created {len(created_batches)} batches."
     if duplicate_barcodes:
@@ -1063,6 +1086,7 @@ def _second_degree_create_one(
             new_quantity=db_batch.quantity,
             new_phase=db_batch.current_phase,
             user_id=current_user.id if current_user else None,
+            autocommit=False,
         ),
     )
 
@@ -1095,12 +1119,10 @@ def _second_degree_process_item_entry(
         .first()
     )
     if not job_order_item:
-        logger.warning(
-            "Job order item %s not found for job order %s",
-            item_id,
-            job_order_id,
+        raise HTTPException(
+            status_code=400,
+            detail=f"No batches were created. Item {item_id} is not on this job order.",
         )
-        return
 
     for _ in range(count):
         try:
@@ -1114,7 +1136,7 @@ def _second_degree_process_item_entry(
                 created_batches,
             )
         except Exception as e:
-            logger.error("Error creating second degree batch: %s", e)
+            _raise_batches_not_saved(db, e, "A second degree batch")
 
 
 @router.post(
@@ -1162,7 +1184,7 @@ def create_second_degree_batches(
             created_batches,
         )
 
-    db.commit()
+    _commit_batches(db)
 
     message = f"Successfully created {len(created_batches)} second degree batches."
     if duplicate_barcodes:
@@ -1296,12 +1318,10 @@ def _compensation_process_entry(
         .first()
     )
     if not job_order_item:
-        logger.warning(
-            "Job order item %s not found for job order %s",
-            item_id,
-            request.job_order_id,
+        raise HTTPException(
+            status_code=400,
+            detail=f"No batches were created. Item {item_id} is not on this job order.",
         )
-        return
 
     phase_row = (
         db.query(models.ProductionPhase)
@@ -1309,8 +1329,10 @@ def _compensation_process_entry(
         .first()
     )
     if not phase_row:
-        logger.warning("Phase %s not found", phase_id)
-        return
+        raise HTTPException(
+            status_code=400,
+            detail=f"No batches were created. Phase {phase_id} was not found.",
+        )
 
     try:
         _compensation_create_single(
@@ -1325,8 +1347,7 @@ def _compensation_process_entry(
             created_batches,
         )
     except Exception as e:
-        logger.error("Error creating compensation batch: %s", e)
-        db.rollback()
+        _raise_batches_not_saved(db, e, "A compensation batch")
 
 
 @router.post(
@@ -1364,13 +1385,7 @@ def create_compensation_batches(
             created_batches,
         )
 
-    try:
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(
-            status_code=500, detail=f"Failed to commit compensation batches: {str(e)}"
-        )
+    _commit_batches(db)
 
     message = f"Successfully created {len(created_batches)} compensation batches."
     if duplicate_barcodes:

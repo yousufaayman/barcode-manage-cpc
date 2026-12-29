@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Layout from '../components/Layout';
 import apiInstance, { jobOrderApi, batchApi, cutsApi, barcodeApi, productionApi, ReworkBatchResponse, BarcodeData } from '../services/api';
 import { useTranslation } from 'react-i18next';
@@ -61,6 +61,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string>('');
+  const errorRef = useRef<HTMLDivElement>(null);
   const [submitResult, setSubmitResult] = useState<{created: number, duplicates: number, message?: string} | null>(null);
   const [mode, setMode] = useState<GenerationMode>('auto');
   const [quantityPerBatch, setQuantityPerBatch] = useState<Record<string, number>>({});
@@ -619,6 +620,11 @@ const BulkBarcodeCreatePage: React.FC = () => {
       setIsLoading(false);
     }
   };
+
+  // The error box is at the bottom of a long page, so bring it into view
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [error]);
 
   const showMarkerPiece = generatedBatches.some(batch => batch.marker_piece != null);
   const cutOptions = cuts.map(cut => `${cut.cut_number} – ${cut.color}`);
@@ -1835,7 +1841,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
       )}
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
+        <div ref={errorRef} className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
           <p className="text-red-800">{error}</p>
         </div>
       )}
