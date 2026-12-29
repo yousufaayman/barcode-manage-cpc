@@ -245,6 +245,7 @@ def update_cut(
     "/{cut_id}",
     responses={
         404: {"description": CUT_NOT_FOUND},
+        409: {"description": "The cut has batches."},
         500: {"description": "Error deleting cut."},
     },
 )
@@ -261,6 +262,8 @@ def delete_cut(
         return {"message": f"Cut {cut_id} deleted successfully", "cut_id": cut_id}
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error deleting cut: {str(e)}")
 

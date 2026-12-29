@@ -676,6 +676,7 @@ export interface BatchSubmitRequest {
   batches: GeneratedBatch[];
   job_order_id: number;
   color_id: number;
+  cut_id: number;
 }
 
 export const batchApi = {
@@ -1192,6 +1193,7 @@ export interface CutSizeDetail {
   item_id: number;
   total_pieces: number;
   ratio?: number | null; // Ratio (pieces per layer) for this size
+  batch_count?: number; // Batches already created from this cut for this size
 }
 
 export type CutPrintStatus = 'pending' | 'in_progress' | 'completed';

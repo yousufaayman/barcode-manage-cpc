@@ -803,6 +803,8 @@
     "maxBatchSizeHelp": "If set, batches exceeding this size will be split into multiple batches",
     "separateByMarkerPiece": "Separate by marker piece",
     "markerPiece": "Marker Piece",
+    "alreadyBatched": "Already batched",
+    "cutFullyBatched": "All sizes of this cut already have batches",
     "extraPiecesThreshold": "Extra Pieces Threshold",
     "extraPiecesThresholdHelp": "Leftover pieces below this threshold will be merged into the previous batch",
     "quantityPerBatch": "Quantity per Batch",

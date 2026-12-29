@@ -57,6 +57,8 @@ const BulkBarcodeCreatePage: React.FC = () => {
   const [selectedCutNumber, setSelectedCutNumber] = useState<string>('');
   const [selectedCutId, setSelectedCutId] = useState<number | null>(null);
   const [cutSizes, setCutSizes] = useState<string[]>([]);
+  const [batchedSizes, setBatchedSizes] = useState<Set<string>>(new Set());
+  const [cutRefreshKey, setCutRefreshKey] = useState(0);
   const [generatedBatches, setGeneratedBatches] = useState<GeneratedBatch[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -511,12 +513,16 @@ const BulkBarcodeCreatePage: React.FC = () => {
   };
 
   useEffect(() => {
+    let ignore = false;
     if (selectedCutId) {
       cutsApi.getCutById(selectedCutId)
         .then(cut => {
+          if (ignore) return;
           const sizes = cut.sizes?.map((s: any) => s.size_value) || [];
+          const batched = new Set<string>((cut.sizes || []).filter(s => (s.batch_count || 0) > 0).map(s => s.size_value));
           setCutSizes(sizes);
-          setSelectedSizes(new Set(sizes));
+          setBatchedSizes(batched);
+          setSelectedSizes(new Set(sizes.filter((size: string) => !batched.has(size))));
           
           const initialQuantities: Record<string, number> = {};
           sizes.forEach((size: string) => {
@@ -525,17 +531,23 @@ const BulkBarcodeCreatePage: React.FC = () => {
           setQuantityPerBatch(initialQuantities);
         })
         .catch(err => {
+          if (ignore) return;
           setError(err.response?.data?.detail || 'Failed to load cut details');
           setCutSizes([]);
+          setBatchedSizes(new Set());
         });
     } else {
       setCutSizes([]);
+      setBatchedSizes(new Set());
       setQuantityPerBatch({});
     }
-  }, [selectedCutId]);
+    return () => { ignore = true; };
+  }, [selectedCutId, cutRefreshKey]);
 
   const handleCutSelection = (cutDisplay: string) => {
     setSelectedCutNumber(cutDisplay);
+    // A preview belongs to the cut it was generated from
+    setGeneratedBatches([]);
     const selectedCut = cuts.find(cut => `${cut.cut_number} – ${cut.color}` === cutDisplay);
     if (selectedCut) {
       setSelectedCutId(selectedCut.cut_id);
@@ -729,7 +741,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => setSelectedSizes(new Set(cutSizes))}
+                          onClick={() => setSelectedSizes(new Set(cutSizes.filter(size => !batchedSizes.has(size))))}
                         >
                           {t('batchGeneration.selectAll', 'Select All')}
                         </Button>
@@ -745,10 +757,11 @@ const BulkBarcodeCreatePage: React.FC = () => {
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                       {cutSizes.map((size) => (
-                        <label key={size} className="flex items-center space-x-2 p-2 border rounded-md cursor-pointer hover:bg-gray-50">
+                        <label key={size} className={`flex items-center gap-2 p-2 border rounded-md ${batchedSizes.has(size) ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : 'cursor-pointer hover:bg-gray-50'}`}>
                           <input
                             type="checkbox"
                             checked={selectedSizes.has(size)}
+                            disabled={batchedSizes.has(size)}
                             onChange={(e) => {
                               const newSelected = new Set(selectedSizes);
                               if (e.target.checked) {
@@ -761,11 +774,18 @@ const BulkBarcodeCreatePage: React.FC = () => {
                             className="w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary"
                           />
                           <span className="text-sm font-medium">{size}</span>
+                          {batchedSizes.has(size) && (
+                            <span className="text-xs">{t('batchGeneration.alreadyBatched', 'Already batched')}</span>
+                          )}
                         </label>
                       ))}
                     </div>
                     {selectedSizes.size === 0 && (
-                      <p className="text-sm text-amber-600 mt-2">{t('batchGeneration.noSizesSelected', 'Please select at least one size to generate batches')}</p>
+                      <p className="text-sm text-amber-600 mt-2">
+                        {cutSizes.every(size => batchedSizes.has(size))
+                          ? t('batchGeneration.cutFullyBatched', 'All sizes of this cut already have batches')
+                          : t('batchGeneration.noSizesSelected', 'Please select at least one size to generate batches')}
+                      </p>
                     )}
                   </div>
                 )}
@@ -1006,7 +1026,8 @@ const BulkBarcodeCreatePage: React.FC = () => {
                             const result = await batchApi.submit({
                               batches: generatedBatches,
                               job_order_id: selectedJobOrderId,
-                              color_id: colorId
+                              color_id: colorId,
+                              cut_id: selectedCut.cut_id
                             });
                             
                             setSubmitResult({
@@ -1023,6 +1044,7 @@ const BulkBarcodeCreatePage: React.FC = () => {
                             setError(err.response?.data?.detail || 'Failed to submit batches');
                           } finally {
                             setIsSubmitting(false);
+                            setCutRefreshKey(key => key + 1);
                           }
                         }}
                         disabled={isSubmitting || generatedBatches.length === 0}

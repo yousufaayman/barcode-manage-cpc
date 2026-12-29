@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, text
 from typing import List, Dict, Optional, Any, Annotated, Literal, NoReturn
 import logging
 from app.crud import (
@@ -852,6 +852,48 @@ def _submit_validate_all_batches(
         _submit_validate_job_order_item(db, request.job_order_id, batch, color_id)
 
 
+def _submit_claim_cut(db: Session, request: schemas.BatchSubmitRequest) -> None:
+    """Check the cut and make sure none of the requested sizes were batched from it before.
+
+    Locks the cut row until commit, so two submits of the same cut cannot both pass.
+    """
+    from app.crud.batch import LAYERS_ROLL_MOD
+    from app.crud.cut import get_batch_counts_by_size, get_cut_sequence_per_job_order
+
+    if request.cut_id is None:
+        raise HTTPException(
+            status_code=400, detail="Please refresh the page and generate the batches again."
+        )
+    cut = db.execute(
+        text("SELECT job_order_id, color_id FROM ops.cut_details WHERE cut_id = :cut_id FOR UPDATE"),
+        {"cut_id": request.cut_id},
+    ).fetchone()
+    if not cut:
+        raise HTTPException(status_code=404, detail=f"Cut {request.cut_id} not found")
+
+    cut_seq = get_cut_sequence_per_job_order(db, cut.job_order_id, request.cut_id)
+    if (
+        cut.job_order_id != request.job_order_id
+        or cut.color_id != request.color_id
+        or any((b.layers or 0) // LAYERS_ROLL_MOD != cut_seq for b in request.batches)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"These batches do not match CUT-{request.cut_id}. Please generate them again.",
+        )
+
+    batched = get_batch_counts_by_size(db, request.cut_id)
+    repeated = list(dict.fromkeys(b.size for b in request.batches if b.size_id in batched))
+    if repeated:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"No batches were created. CUT-{request.cut_id} already has batches for "
+                f"size {', '.join(repeated)}. Each size of a cut can only be batched once."
+            ),
+        )
+
+
 def _submit_duplicate_payload(batch: schemas.GeneratedBatch, existing: Any) -> Dict[str, Any]:
     return {
         "barcode": batch.barcode,
@@ -879,6 +921,7 @@ def _submit_build_batch_create(
         current_phase=1,
         status=STATUS_IN_PROGRESS,
         is_second_degree=False,
+        cut_id=request.cut_id,
     )
 
 
@@ -951,6 +994,8 @@ def _submit_process_one_batch(
     response_model=schemas.BulkSubmitResponse,
     responses={
         400: {"description": "Invalid size or size/color not present on the job order."},
+        404: {"description": "Cut not found."},
+        409: {"description": "The cut already has batches for a requested size."},
         500: {"description": "A batch could not be saved; no batches were created."},
     },
 )
@@ -961,10 +1006,12 @@ def submit_generated_batches(
 ):
     """Submit generated batches to database with duplicate checking.
 
+    Each size of a cut can only be batched once.
     Skips duplicates and reports them. If any batch fails to save, none are saved.
     """
     color_id = request.color_id
     _submit_validate_all_batches(db, request, color_id)
+    _submit_claim_cut(db, request)
 
     created_batches: List[schemas.BatchResponse] = []
     duplicate_barcodes: List[Dict[str, Any]] = []

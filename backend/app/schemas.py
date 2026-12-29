@@ -691,6 +691,7 @@ class BatchBase(BaseModel):
 
 class BatchCreate(BatchBase):
     is_second_degree: bool = False
+    cut_id: Optional[int] = None
 
 class SecondDegreeBatchCreate(BaseModel):
     job_order_id: int
@@ -1517,6 +1518,7 @@ class CutSizeDetail(BaseModel):
     item_id: int
     total_pieces: int
     ratio: Optional[float] = None  # Ratio (pieces per layer) for this size
+    batch_count: int = 0  # Batches already created from this cut for this size
 
     class Config:
         from_attributes = True
@@ -1662,3 +1664,4 @@ class BatchSubmitRequest(BaseModel):
     batches: List[GeneratedBatch]
     job_order_id: int
     color_id: int
+    cut_id: Optional[int] = None  # required; optional here so old pages get a clear error

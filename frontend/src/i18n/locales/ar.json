@@ -800,6 +800,8 @@
     "maxBatchSizeHelp": "إذا تم تعيينه، سيتم تقسيم الدفعات التي تتجاوز هذا الحجم إلى دفعات متعددة",
     "separateByMarkerPiece": "فصل حسب قطع الماركر",
     "markerPiece": "قطعة الماركر",
+    "alreadyBatched": "تم إنشاء دفعاته",
+    "cutFullyBatched": "تم إنشاء دفعات لكل مقاسات هذا القص بالفعل",
     "extraPiecesThreshold": "عتبة القطع الإضافية",
     "extraPiecesThresholdHelp": "سيتم دمج القطع المتبقية التي تقل عن هذه العتبة في الدفعة السابقة",
     "quantityPerBatch": "الكمية لكل دفعة",

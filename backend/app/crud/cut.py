@@ -271,6 +271,15 @@ def get_cut_sequence_per_job_order(db: Session, job_order_id: int, cut_id: int) 
     return idx + 1
 
 
+def get_batch_counts_by_size(db: Session, cut_id: int) -> Dict[int, int]:
+    """Batches already created from this cut, as {size_id: count}."""
+    rows = db.execute(
+        text("SELECT size_id, count(*) FROM ops.batches WHERE cut_id = :cut_id GROUP BY size_id"),
+        {"cut_id": cut_id},
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 def get_cut_details_by_id(db: Session, cut_id: int) -> Optional[Dict[str, Any]]:
     """Get cut details by cut_id from the cut_details_view with rolls and transitions"""
     # First, get the ratios and marker_length from the cut_details table directly
@@ -343,6 +352,7 @@ def get_cut_details_by_id(db: Session, cut_id: int) -> Optional[Dict[str, Any]]:
     if not rows:
         return None
     
+    batch_counts = get_batch_counts_by_size(db, cut_id)
     cut_data = None
     sizes = []
     
@@ -384,6 +394,7 @@ def get_cut_details_by_id(db: Session, cut_id: int) -> Optional[Dict[str, Any]]:
             "item_id": row.item_id,
             "total_pieces": row.total_pieces,
             "ratio": item_ratio,  # Include ratio for each size
+            "batch_count": batch_counts.get(row.size_id, 0),
         })
     
     if not cut_data:
@@ -907,6 +918,13 @@ def delete_cut(db: Session, cut_id: int, user_id: Optional[int] = None) -> Optio
         return None
     
     job_order_id = cut_row[1]
+    
+    # Deleting a batched cut would lose the link and allow it to be cut and batched again
+    batch_count = sum(get_batch_counts_by_size(db, cut_id).values())
+    if batch_count:
+        raise ValueError(
+            f"Cut {cut_id} has {batch_count} batches and cannot be deleted. Delete its batches first."
+        )
     
     # Delete size transitions first (child records)
     db.execute(
