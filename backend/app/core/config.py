@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     POSTGRESQL_PASSWORD: str
     POSTGRESQL_DATABASE: str
     
+    # Create tables, triggers and functions at startup. Set to false when the schema is
+    # managed by Atlas (../cpc-db), e.g. local dev on cpc_dev: the app then only uses data.
+    RUN_STARTUP_DDL: bool = True
+    
     # Connection Pool Configuration
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
