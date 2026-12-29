@@ -1254,6 +1254,14 @@ export interface CutDetailsFull extends CutDetails {
   batched_size_ids?: number[]; // Sizes that already have batches from this cut
 }
 
+export interface CutBatchSizeSummary {
+  size_id: number;
+  size_value: string;
+  batch_count: number;
+  total_pieces: number;
+  progressed_count: number; // Batches that already moved past the start of cutting
+}
+
 export interface CutDetailsListResponse {
   cuts: CutDetails[];
   total: number;
@@ -1300,6 +1308,23 @@ export const cutsApi = {
 
   getCutById: async (cutId: number): Promise<CutDetailsFull> => {
     const response = await api.get<CutDetailsFull>(`/cuts/${cutId}`);
+    return response.data;
+  },
+
+  getCutBatchSummary: async (cutId: number): Promise<CutBatchSizeSummary[]> => {
+    const response = await api.get<CutBatchSizeSummary[]>(`/cuts/${cutId}/batches`);
+    return response.data;
+  },
+
+  deleteCutBatches: async (
+    cutId: number,
+    sizeIds: number[],
+    expectedBatchCount: number
+  ): Promise<{ cut_id: number; deleted_count: number }> => {
+    const response = await api.post(`/cuts/${cutId}/batches/delete`, {
+      size_ids: sizeIds,
+      expected_batch_count: expectedBatchCount,
+    });
     return response.data;
   },
 
